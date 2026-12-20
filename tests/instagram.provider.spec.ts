@@ -155,8 +155,32 @@ it('suggests fallback configuration if no accounts are available', async () => {
   });
 });
 
+it('rejects a readable fallback account when another account is assigned', async () => {
+  process.env.INSTAGRAM_FALLBACK_ACCOUNT_IDS = '42';
+  graph.mockImplementation(async (input: string) =>
+    Response.json(
+      input.includes('/assigned_instagram_accounts')
+        ? { data: [{ ...account, id: '43' }] }
+        : account
+    )
+  );
+  await expect(
+    provider.fetchPageInformation('system___system', { id: '42', pageId: '42' })
+  ).rejects.toThrow('Meta did not grant access');
+  expect(graph).toHaveBeenCalledTimes(1);
+  expect(url(0).pathname).toMatch(/\/me\/assigned_instagram_accounts$/);
+});
+
+it('accepts a configured readable account when discovery is empty', async () => {
+  process.env.INSTAGRAM_FALLBACK_ACCOUNT_IDS = '42';
+  reply({ data: [] }, account);
+  await expect(
+    provider.fetchPageInformation('system___system', { id: '42', pageId: '42' })
+  ).resolves.toMatchObject({ id: '42', access_token: 'system___system' });
+});
+
 it('selects and reconnects without a Facebook page token', async () => {
-  reply(account, { data: [account] }, account);
+  reply({ data: [account] }, { data: [account] }, { data: [account] });
   const selected = await provider.fetchPageInformation('system___system', {
     id: '42',
     pageId: '42',

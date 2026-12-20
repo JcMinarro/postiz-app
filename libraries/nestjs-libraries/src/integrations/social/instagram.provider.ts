@@ -733,19 +733,20 @@ export class InstagramProvider
         'No Instagram accounts found. Share a professional account or set INSTAGRAM_FALLBACK_ACCOUNT_IDS.'
       );
     }
-    return Array.from(accounts.values(), (account) => ({
-      id: account.id,
-      pageId: account.id,
-      name: account.name || account.username,
-      picture: { data: { url: account.profile_picture_url || '' } },
-    }));
+    return accounts;
   }
 
   @DashboardFunction()
   async pages(token: string) {
     const [accessToken, userToken] = token.split('___');
     if (process.env.INSTAGRAM_CONFIG_ID && userToken === accessToken) {
-      return this.unifiedAccounts(accessToken);
+      const accounts = await this.unifiedAccounts(accessToken);
+      return Array.from(accounts.values(), (account) => ({
+        id: account.id,
+        pageId: account.id,
+        name: account.name || account.username,
+        picture: { data: { url: account.profile_picture_url || '' } },
+      }));
     }
     const seenPageIds = new Set<string>();
     const allFacebookPages: any[] = [];
@@ -837,8 +838,10 @@ export class InstagramProvider
   ) {
     const [accessToken, userToken] = token.split('___');
     if (process.env.INSTAGRAM_CONFIG_ID && userToken === accessToken) {
-      const account = await this.unifiedAccount(data.id, accessToken);
-      if (!account || data.pageId !== account.id) {
+      // A readable ID is not necessarily one offered by this login.
+      const eligible = await this.unifiedAccounts(accessToken);
+      const account = eligible.get(data.id);
+      if (!account?.username || data.pageId !== account.id) {
         throw new Error('Meta did not grant access to this Instagram account.');
       }
       return {
