@@ -71,10 +71,10 @@ it.each([0, 3600])(
     });
     expect(await provider.authenticate(params)).toMatchObject({
       id: '77',
-      accessToken: 'system',
+      accessToken: 'system___system',
       refreshToken: 'system',
       scopes,
-      expiresIn: seconds,
+      expiresIn: seconds || null,
     });
     expect(graph).toHaveBeenCalledTimes(2);
     expect(url(0).pathname).toMatch(/\/oauth\/access_token$/);
@@ -90,11 +90,15 @@ it.each([0, 3600])(
 );
 
 it('rejects missing credentials before contacting Meta', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   delete process.env.FACEBOOK_APP_SECRET;
   await expect(provider.generateAuthUrl()).rejects.toMatchObject({
     message: expect.stringContaining('FACEBOOK_APP_SECRET'),
   });
   expect(graph).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledWith(
+    expect.stringContaining('FACEBOOK_APP_SECRET')
+  );
 });
 
 it('reports failed exchange without echoing the response', async () => {
@@ -120,7 +124,7 @@ it('uses only the cursor on the Graph host and returns selector items', async ()
     },
     { data: [{ ...account, id: '43', name: '' }] }
   );
-  const items = await provider.pages('system');
+  const items = await provider.pages('system___system');
   expect(items).toEqual(
     ['42', '43'].map((id) => ({
       id,
@@ -137,7 +141,7 @@ it('uses only the cursor on the Graph host and returns selector items', async ()
 it('only lists readable fallback IDs after an empty result', async () => {
   process.env.INSTAGRAM_FALLBACK_ACCOUNT_IDS = ' 41, invalid, 42';
   reply({ data: [] }, { error: {} }, account);
-  expect(await provider.pages('system')).toEqual([
+  expect(await provider.pages('system___system')).toEqual([
     expect.objectContaining({ id: '42' }),
   ]);
   expect(url(1).pathname).toMatch(/\/41$/);
@@ -146,14 +150,14 @@ it('only lists readable fallback IDs after an empty result', async () => {
 
 it('suggests fallback configuration if no accounts are available', async () => {
   reply({ data: [] });
-  await expect(provider.pages('system')).rejects.toMatchObject({
+  await expect(provider.pages('system___system')).rejects.toMatchObject({
     message: expect.stringContaining('INSTAGRAM_FALLBACK_ACCOUNT_IDS'),
   });
 });
 
 it('selects and reconnects without a Facebook page token', async () => {
   reply(account, { data: [account] }, account);
-  const selected = await provider.fetchPageInformation('system', {
+  const selected = await provider.fetchPageInformation('system___system', {
     id: '42',
     pageId: '42',
   });
@@ -163,8 +167,9 @@ it('selects and reconnects without a Facebook page token', async () => {
     username: 'sample',
     picture: 'photo',
     access_token: 'system___system',
+    useLoginExpiration: true,
   });
-  expect(await provider.reConnect('77', '42', 'system')).toEqual({
+  expect(await provider.reConnect('77', '42', 'system___system')).toEqual({
     id: '42',
     name: 'Sample',
     username: 'sample',
@@ -210,3 +215,122 @@ it('keeps scope login, extended user tokens and page tokens without config', asy
     'page___user'
   );
 });
+
+it('finishes a pending legacy selection after enabling Unified Login', async () => {
+  reply(
+    {
+      data: [
+        {
+          id: '44',
+          instagram_business_account: { id: '42' },
+          access_token: 'page',
+        },
+      ],
+    },
+    { data: [] },
+    account,
+    { access_token: 'page' },
+    account
+  );
+  const [page] = await provider.pages('legacy-user');
+  expect(page).toMatchObject({ id: '42', pageId: '44' });
+  expect(url(0).pathname).toMatch(/\/me\/accounts$/);
+  expect(
+    (await provider.fetchPageInformation('legacy-user', page)).access_token
+  ).toBe('page___legacy-user');
+});
+
+it.each([null, 0, 3600])(
+  'persists explicit expiry %s on reconnect without redefining zero',
+  async (expiry) => {
+    jest.spyOn(Date, 'now').mockReturnValue(1700000000000);
+    jest.doMock('@gitroom/nestjs-libraries/upload/upload.factory', () => ({
+      UploadFactory: { createStorage: () => ({}) },
+    }));
+    const {
+      IntegrationRepository,
+    } = require('@gitroom/nestjs-libraries/database/prisma/integrations/integration.repository');
+    const repo = Object.create(IntegrationRepository.prototype);
+    const upsert = jest
+      .fn()
+      .mockResolvedValue({ id: 'row', rootInternalId: 'root' });
+    repo._integration = {
+      model: {
+        integration: {
+          findUnique: jest.fn().mockResolvedValue({
+            providerIdentifier: 'example',
+            rootInternalId: 'root',
+          }),
+          upsert,
+        },
+      },
+    };
+    repo._encryptionService = {
+      encrypt: async (value: string) => value,
+      decryptFields: async (value: unknown) => value,
+    };
+    await repo.createOrUpdateIntegration(
+      undefined,
+      false,
+      'org',
+      'name',
+      undefined,
+      'social',
+      '42',
+      'example',
+      'token',
+      'refresh',
+      expiry,
+      'sample',
+      false,
+      '42'
+    );
+    const { update } = upsert.mock.calls[0][0];
+    if (expiry === 0) expect(update).not.toHaveProperty('tokenExpiration');
+    else
+      expect(update.tokenExpiration).toEqual(
+        expiry === null ? null : new Date(1700003600000)
+      );
+  }
+);
+
+it.each([true, false])(
+  'copies an empty expiry only when selection uses login expiry: %s',
+  async (useLoginExpiration) => {
+    jest.doMock('@gitroom/nestjs-libraries/upload/upload.factory', () => ({
+      UploadFactory: { createStorage: () => ({}) },
+    }));
+    const {
+      IntegrationRepository,
+    } = require('@gitroom/nestjs-libraries/database/prisma/integrations/integration.repository');
+    const repo = Object.create(IntegrationRepository.prototype);
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    repo._integration = {
+      model: {
+        integration: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValueOnce({
+              tokenExpiration: null,
+              providerIdentifier: 'example',
+            })
+            .mockResolvedValueOnce({ id: 'existing' }),
+          updateMany,
+        },
+      },
+    };
+    repo._posts = { model: { post: { updateMany: jest.fn() } } };
+    repo._encryptionService = {
+      encryptFields: async (value: unknown) => value,
+    };
+    await repo.updateIntegration(
+      'pending',
+      { internalId: '42', organizationId: 'org' },
+      { internalId: '77', providerIdentifier: 'example' },
+      useLoginExpiration
+    );
+    const { data } = updateMany.mock.calls[1][0];
+    if (useLoginExpiration) expect(data.tokenExpiration).toBeNull();
+    else expect(data).not.toHaveProperty('tokenExpiration');
+  }
+);

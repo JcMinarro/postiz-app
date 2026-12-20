@@ -102,7 +102,7 @@ export type AuthTokenDetails = {
   error?: string;
   accessToken: string; // The obtained access token
   refreshToken?: string; // The refresh token, if applicable
-  expiresIn?: number; // The duration in seconds for which the access token is valid
+  expiresIn?: number | null; // Seconds until expiry; null explicitly clears a previous expiry.
   picture?: string;
   username: string;
   scopes?: string[]; // The permissions the user granted, when the platform reports them
@@ -200,6 +200,7 @@ export type MediaContent = {
 };
 
 export type FetchPageInformationResult = {
+  useLoginExpiration?: boolean; // Copy even a null expiry when the page uses the login token.
   id: string;
   name: string;
   access_token: string;

@@ -240,7 +240,8 @@ export class IntegrationRepository {
   async updateIntegration(
     id: string,
     params: Partial<Integration>,
-    read: Pick<Integration, 'providerIdentifier' | 'internalId'>
+    read: Pick<Integration, 'providerIdentifier' | 'internalId'>,
+    useLoginExpiration = false
   ) {
     if (
       params.picture &&
@@ -335,7 +336,7 @@ export class IntegrationRepository {
         ...(fresh?.refreshToken || fresh?.rootInternalId
           ? { refreshToken: fresh.refreshToken }
           : {}),
-        ...(fresh?.tokenExpiration
+        ...(fresh && (fresh.tokenExpiration || useLoginExpiration)
           ? { tokenExpiration: fresh.tokenExpiration }
           : {}),
         // the permissions of the login that picked the page
@@ -476,7 +477,7 @@ export class IntegrationRepository {
     provider: string,
     token: string,
     refreshToken = '',
-    expiresIn = 999999999,
+    expiresIn: number | null = 999999999,
     username?: string,
     isBetweenSteps = false,
     refresh?: string,
@@ -537,7 +538,11 @@ export class IntegrationRepository {
       ...(refreshToken || rootChanges || providerChanges
         ? { refreshToken }
         : {}),
-      ...(expiresIn
+      // A new non-expiring token must clear the previous login's expiry.
+      // Zero still means "leave unchanged" for existing providers.
+      ...(expiresIn === null
+        ? { tokenExpiration: null }
+        : expiresIn
         ? { tokenExpiration: new Date(Date.now() + expiresIn * 1000) }
         : {}),
       internalId,

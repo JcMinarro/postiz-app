@@ -114,7 +114,7 @@ export class IntegrationService {
     provider: string,
     token: string,
     refreshToken = '',
-    expiresIn?: number,
+    expiresIn?: number | null,
     username?: string,
     isBetweenSteps = false,
     refresh?: string,
@@ -673,7 +673,8 @@ export class IntegrationService {
         token: getIntegrationInformation.access_token,
         profile: getIntegrationInformation.username,
       },
-      getIntegration
+      getIntegration,
+      getIntegrationInformation.useLoginExpiration
     );
 
     if (!saved) {

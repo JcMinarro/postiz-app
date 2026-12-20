@@ -476,12 +476,11 @@ export class InstagramProvider
     requiredId: string,
     token: string
   ): Promise<Omit<AuthTokenDetails, 'refreshToken' | 'expiresIn'>> {
-    const [accessToken, userToken] = token.split('___');
-    const findPage = (await this.pages(accessToken)).find(
+    const findPage = (await this.pages(token)).find(
       (p) => p.id === requiredId
     );
 
-    const information = await this.fetchPageInformation(accessToken, {
+    const information = await this.fetchPageInformation(token, {
       id: requiredId,
       pageId: findPage?.pageId!,
     });
@@ -498,9 +497,11 @@ export class InstagramProvider
   private unifiedLogin() {
     const { FACEBOOK_APP_ID, FACEBOOK_APP_SECRET, FRONTEND_URL } = process.env;
     if (!FACEBOOK_APP_ID || !FACEBOOK_APP_SECRET || !FRONTEND_URL) {
-      throw new NotEnoughScopes(
-        'Instagram Unified Login requires FACEBOOK_APP_ID, FACEBOOK_APP_SECRET and FRONTEND_URL.'
-      );
+      const message =
+        'Instagram Unified Login requires FACEBOOK_APP_ID, FACEBOOK_APP_SECRET and FRONTEND_URL.';
+      // The authorization URL endpoint returns a generic error to the browser.
+      console.error(message);
+      throw new NotEnoughScopes(message);
     }
     return {
       client_id: FACEBOOK_APP_ID,
@@ -594,9 +595,11 @@ export class InstagramProvider
       return {
         id: data.user_id,
         name: 'Instagram',
-        accessToken: token,
+        // Keep the login type on the pending channel too: a legacy selection
+        // can still be open when the administrator enables Unified Login.
+        accessToken: `${token}___${token}`,
         refreshToken: token,
-        expiresIn: data.expires_at === 0 ? 0 : data.expires_at - now,
+        expiresIn: data.expires_at === 0 ? null : data.expires_at - now,
         picture: '',
         username: '',
         scopes,
@@ -741,7 +744,7 @@ export class InstagramProvider
   @DashboardFunction()
   async pages(token: string) {
     const [accessToken, userToken] = token.split('___');
-    if (process.env.INSTAGRAM_CONFIG_ID) {
+    if (process.env.INSTAGRAM_CONFIG_ID && userToken === accessToken) {
       return this.unifiedAccounts(accessToken);
     }
     const seenPageIds = new Set<string>();
@@ -833,7 +836,7 @@ export class InstagramProvider
     data: { pageId: string; id: string }
   ) {
     const [accessToken, userToken] = token.split('___');
-    if (process.env.INSTAGRAM_CONFIG_ID) {
+    if (process.env.INSTAGRAM_CONFIG_ID && userToken === accessToken) {
       const account = await this.unifiedAccount(data.id, accessToken);
       if (!account || data.pageId !== account.id) {
         throw new Error('Meta did not grant access to this Instagram account.');
@@ -844,6 +847,7 @@ export class InstagramProvider
         username: account.username,
         picture: account.profile_picture_url || '',
         access_token: `${accessToken}___${accessToken}`,
+        useLoginExpiration: true,
       };
     }
     const { access_token, ...all } = await (
